@@ -20,8 +20,16 @@ class DataFlowEngine:
         in_degree = {nid: 0 for nid in node_ids}
 
         for conn in connections:
-            source = conn.get("source")
-            target = conn.get("target")
+            source = (
+                conn.get("source", {}).get("nodeId")
+                if isinstance(conn.get("source"), dict)
+                else conn.get("source")
+            )
+            target = (
+                conn.get("target", {}).get("nodeId")
+                if isinstance(conn.get("target"), dict)
+                else conn.get("target")
+            )
             if source in node_ids and target in node_ids:
                 adjacency[source].append(target)
                 in_degree[target] += 1

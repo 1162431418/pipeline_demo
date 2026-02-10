@@ -48,6 +48,7 @@ uv 是一个极速的 Python 包管理器，比 pip 快 10-100 倍。
 #### 1. 安装 uv（如果未安装）
 
 **Windows:**
+
 ```powershell
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```

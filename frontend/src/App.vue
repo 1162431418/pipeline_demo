@@ -9,11 +9,24 @@
         <div class="header-actions">
           <button
             class="btn btn-blue"
-            @click="saveDataflow"
-            :disabled="saving"
+            @click="openSaveModal"
+            :disabled="saving || nodes.length === 0"
           >
             <span v-if="saving">保存中...</span>
             <span v-else>💾 保存</span>
+          </button>
+          <button
+            class="btn btn-purple"
+            @click="openLoadModal"
+          >
+            📂 加载
+          </button>
+          <button
+            class="btn btn-danger"
+            @click="confirmClearCanvas"
+            :disabled="nodes.length === 0"
+          >
+            🗑️ 清除
           </button>
           <button
             class="btn btn-success"
@@ -63,6 +76,72 @@
     <div v-if="notification.show" class="notification" :class="notification.type">
       {{ notification.message }}
     </div>
+
+    <div v-if="showSaveModal" class="modal-overlay" @click.self="showSaveModal = false">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>保存工作流</h3>
+          <button class="modal-close" @click="showSaveModal = false">×</button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label">请输入文件名：</label>
+          <input
+            v-model="dataflowName"
+            type="text"
+            class="form-input"
+            placeholder="例如：user_analysis"
+            @keyup.enter="confirmSave"
+          />
+          <p class="form-hint">文件将保存为 .json 格式</p>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-gray" @click="showSaveModal = false">取消</button>
+          <button class="btn btn-blue" @click="confirmSave" :disabled="!dataflowName.trim()">
+            💾 保存
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showLoadModal" class="modal-overlay" @click="showLoadModal = false">
+      <div class="modal modal-large" @click.stop>
+        <div class="modal-header">
+          <h3>加载工作流</h3>
+          <button class="modal-close" @click="showLoadModal = false">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="upload-area" @click="triggerFileInput" @dragover.prevent @drop.prevent="handleFileDrop">
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept=".json"
+              style="display: none"
+              @change="handleFileSelect"
+            />
+            <div class="upload-icon">📁</div>
+            <p class="upload-text">点击或拖拽上传 JSON 文件</p>
+              <p class="upload-hint">支持 .json 格式</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showClearModal" class="modal-overlay" @click.self="showClearModal = false">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>清除确认</h3>
+          <button class="modal-close" @click="showClearModal = false">×</button>
+        </div>
+        <div class="modal-body">
+          <p class="clear-warning">⚠️ 确定要清除画布上的所有节点和连接吗？</p>
+          <p class="clear-hint">此操作无法撤销。</p>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-gray" @click="showClearModal = false">取消</button>
+          <button class="btn btn-danger" @click="clearCanvas">确认清除</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -71,7 +150,7 @@ import { ref, reactive } from 'vue'
 import NodePanel from './components/NodePanel.vue'
 import DataFlowCanvas from './components/DataFlowCanvas.vue'
 import NodeProperties from './components/NodeProperties.vue'
-import { saveDataflow as apiSaveDataflow, executeDataflow as apiExecuteDataflow } from './api'
+import { executeDataflow as apiExecuteDataflow } from './api'
 
 const canvasRef = ref(null)
 const nodes = ref([])
@@ -80,6 +159,12 @@ const selectedNode = ref(null)
 const saving = ref(false)
 const executing = ref(false)
 const notification = reactive({ show: false, message: '', type: 'success' })
+
+const showSaveModal = ref(false)
+const showLoadModal = ref(false)
+const showClearModal = ref(false)
+const dataflowName = ref('')
+const fileInputRef = ref(null)
 
 function showNotification(message, type = 'success') {
   notification.message = message
@@ -171,36 +256,175 @@ function updateSelectedNode(updatedNode) {
   }
 }
 
-async function saveDataflow() {
+function openSaveModal() {
   if (nodes.value.length === 0) {
     showNotification('请先添加节点', 'error')
     return
   }
+  dataflowName.value = ''
+  showSaveModal.value = true
+}
 
+const NODE_DEFINITIONS = {
+  csv_reader: {
+    inputs: [{ id: 'input', label: '输入', type: 'any' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  csv_writer: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'any' }]
+  },
+  rename_column: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  drop_column: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  drop_duplicates: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  filter: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  change_dtype: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  select_columns: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  sort: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  },
+  limit: {
+    inputs: [{ id: 'input', label: '输入', type: 'DataFrame' }],
+    outputs: [{ id: 'output', label: '输出', type: 'DataFrame' }]
+  }
+}
+
+async function confirmSave() {
+  if (!dataflowName.value.trim()) {
+    showNotification('请输入文件名', 'error')
+    return
+  }
+
+  showSaveModal.value = false
   saving.value = true
   try {
     const dataflow = {
-      name: `数据流_${new Date().toLocaleString()}`,
+      name: dataflowName.value.trim(),
       nodes: nodes.value.map(n => ({
         id: n.id,
         type: n.type,
         name: n.name,
         position: n.position,
-        config: n.config
+        config: n.config,
+        inputs: NODE_DEFINITIONS[n.type]?.inputs || [],
+        outputs: NODE_DEFINITIONS[n.type]?.outputs || []
       })),
       connections: connections.value.map(c => ({
-        source: c.source,
-        target: c.target
+        source: { nodeId: c.source, portId: 'output' },
+        target: { nodeId: c.target, portId: 'input' }
       }))
     }
 
-    const result = await apiSaveDataflow(dataflow)
-    showNotification('保存成功！数据流ID: ' + result.id)
+    const jsonStr = JSON.stringify(dataflow, null, 2)
+    const blob = new Blob([jsonStr], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${dataflowName.value.trim()}.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+
+    showNotification('保存成功！文件: ' + dataflowName.value.trim() + '.json')
   } catch (error) {
     showNotification('保存失败: ' + error.message, 'error')
   } finally {
     saving.value = false
   }
+}
+
+function openLoadModal() {
+  showLoadModal.value = true
+}
+
+function confirmClearCanvas() {
+  if (nodes.value.length > 0) {
+    showClearModal.value = true
+  }
+}
+
+function clearCanvas() {
+  showClearModal.value = false
+  nodes.value = []
+  connections.value = []
+  selectedNode.value = null
+  showNotification('画布已清除')
+}
+
+function triggerFileInput() {
+  fileInputRef.value?.click()
+}
+
+function handleFileSelect(event) {
+  const file = event.target.files?.[0]
+  if (file) {
+    loadDataflowFromFile(file)
+  }
+}
+
+function handleFileDrop(event) {
+  const file = event.dataTransfer.files?.[0]
+  if (file && file.name.endsWith('.json')) {
+    loadDataflowFromFile(file)
+  } else {
+    showNotification('请上传 JSON 文件', 'error')
+  }
+}
+
+function loadDataflowFromFile(file) {
+  showLoadModal.value = false
+  const reader = new FileReader()
+  reader.onload = (e) => {
+    try {
+      const dataflow = JSON.parse(e.target?.result)
+
+      if (!dataflow.nodes || !Array.isArray(dataflow.nodes)) {
+        throw new Error('无效的工作流文件')
+      }
+
+      nodes.value = dataflow.nodes.map(n => ({
+        id: n.id || `node_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        type: n.type,
+        name: n.name || getNodeName(n.type),
+        position: n.position || { x: 100, y: 100 },
+        config: n.config || {}
+      }))
+
+      connections.value = (dataflow.connections || []).map(c => {
+        if (c.source.nodeId) {
+          return { source: c.source.nodeId, target: c.target.nodeId }
+        }
+        return { source: c.source, target: c.target }
+      })
+
+      selectedNode.value = null
+
+      showNotification('加载成功！工作流: ' + (dataflow.name || file.name))
+    } catch (error) {
+      showNotification('加载失败: ' + (error.message || '文件格式错误'), 'error')
+    }
+  }
+  reader.readAsText(file)
 }
 
 async function executeDataflow() {
@@ -396,5 +620,168 @@ async function executeDataflow() {
     transform: translateX(0);
     opacity: 1;
   }
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: white;
+  border-radius: 12px;
+  width: 400px;
+  max-width: 90%;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+}
+
+.modal-large {
+  width: 500px;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+  color: #9ca3af;
+  line-height: 1;
+}
+
+.modal-close:hover {
+  color: #374151;
+}
+
+.modal-body {
+  padding: 20px;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.form-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.form-input:focus {
+  border-color: #3b82f6;
+}
+
+.form-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.btn-gray {
+  background-color: #6b7280;
+  color: white;
+}
+
+.btn-gray:hover {
+  background-color: #4b5563;
+}
+
+.btn-purple {
+  background-color: #8b5cf6;
+  color: white;
+}
+
+.btn-purple:hover:not(:disabled) {
+  background-color: #7c3aed;
+}
+
+.btn-danger {
+  background-color: #ef4444;
+  color: white;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #dc2626;
+}
+
+.clear-warning {
+  font-size: 16px;
+  font-weight: 500;
+  color: #374151;
+  margin: 0 0 8px 0;
+}
+
+.clear-hint {
+  font-size: 14px;
+  color: #6b7280;
+  margin: 0;
+}
+
+.upload-area {
+  border: 2px dashed #d1d5db;
+  border-radius: 12px;
+  padding: 48px 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.upload-area:hover {
+  border-color: #3b82f6;
+  background-color: #f0f7ff;
+}
+
+.upload-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+.upload-text {
+  font-size: 16px;
+  font-weight: 500;
+  color: #374151;
+  margin: 0 0 8px 0;
+}
+
+.upload-hint {
+  font-size: 14px;
+  color: #6b7280;
+  margin: 0;
 }
 </style>
